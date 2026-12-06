@@ -78,7 +78,9 @@ local function build(Window, deps)
 		Default = false,
 		Callback = function(v) NoSpread.setEnabled(v) end,
 	})
-	gun:AddLabel("Client-side only. Server still validates.")
+	gun:AddLabel("Client camera/prediction only.")
+	gun:AddLabel("Server spread: use Silent Aim on target.")
+	gun:AddLabel("Server recoil: SA Recoil Comp slider.")
 end
 
 return { build = build }

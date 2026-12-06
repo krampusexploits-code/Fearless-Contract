@@ -12,7 +12,7 @@ local Target = {
 		HitPart = "Head", -- Head | Root | Body | Feet | Random | Closest
 		HitChance = 100,
 		TeamCheck = true,
-		VisibleCheck = true,
+		VisibleCheck = false,
 		MaxDistance = 500,
 	},
 }

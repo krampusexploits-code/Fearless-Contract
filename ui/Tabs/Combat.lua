@@ -1,10 +1,11 @@
 -- ui/Tabs/Combat.lua
--- Assistance tab: Silent Aim + Aimbot
+-- Assistance tab: Silent Aim + Aimbot + TriggerBot
 
 local function build(Window, deps)
 	local SilentAim = deps.SilentAim
 	local Aimbot = deps.Aimbot
 	local AutoFire = deps.AutoFire
+	local TriggerBot = deps.TriggerBot
 
 	local tab = Window:AddTab("Assistance")
 
@@ -16,24 +17,20 @@ local function build(Window, deps)
 		Callback = function(v) SilentAim.setEnabled(v) end,
 	}):AddKeyPicker("SA_Key", {
 		Default = "None",
-		Mode = "Toggle", -- Always unbound; mode overridable
+		Mode = "Toggle",
 		Text = "Silent Aim",
 		Callback = function(v)
-			-- when key fires in Toggle mode
 			if SilentAim.Settings._keyMode == "Toggle" then
 				SilentAim.setEnabled(v)
 			end
 		end,
-		ChangedCallback = function() end,
 	})
 
 	sa:AddDropdown("SA_BindMode", {
 		Text = "Key Mode",
 		Values = { "Always", "Toggle", "Hold" },
 		Default = 1,
-		Callback = function(v)
-			SilentAim.Settings._keyMode = v
-		end,
+		Callback = function(v) SilentAim.Settings._keyMode = v end,
 	})
 
 	sa:AddSlider("SA_FOV", {
@@ -73,6 +70,11 @@ local function build(Window, deps)
 		Default = false,
 		Callback = function(v) SilentAim.Settings.IgnoreFOV = v end,
 	})
+	sa:AddToggle("SA_Visible", {
+		Text = "Visible Check",
+		Default = false,
+		Callback = function(v) SilentAim.Settings.VisibleCheck = v end,
+	})
 	sa:AddToggle("SA_AutoFire", {
 		Text = "Auto Fire",
 		Default = false,
@@ -80,6 +82,14 @@ local function build(Window, deps)
 			SilentAim.Settings.AutoFire = v
 			AutoFire.Enabled = v
 		end,
+	})
+	sa:AddSlider("SA_RecoilComp", {
+		Text = "Recoil Comp (pitch)",
+		Default = 0,
+		Min = 0,
+		Max = 5,
+		Rounding = 2,
+		Callback = function(v) SilentAim.Settings.RecoilComp = v end,
 	})
 
 	-- Aimbot
@@ -134,6 +144,52 @@ local function build(Window, deps)
 		Max = 0.95,
 		Rounding = 2,
 		Callback = function(v) Aimbot.Settings.Smoothing = v end,
+	})
+	ab:AddToggle("AB_Visible", {
+		Text = "Visible Check",
+		Default = false,
+		Callback = function(v) Aimbot.Settings.VisibleCheck = v end,
+	})
+
+	-- TriggerBot under aimbot column
+	local tb = tab:AddRightGroupbox("TriggerBot")
+	tb:AddToggle("TB_Enabled", {
+		Text = "Enabled",
+		Default = false,
+		Callback = function(v) TriggerBot.Enabled = v end,
+	})
+	tb:AddSlider("TB_Reaction", {
+		Text = "Reaction (ms)",
+		Default = 50,
+		Min = 0,
+		Max = 500,
+		Rounding = 0,
+		Callback = function(v) TriggerBot.Settings.ReactionMs = v end,
+	})
+	tb:AddToggle("TB_Head", {
+		Text = "Head",
+		Default = true,
+		Callback = function(v) TriggerBot.Settings.Parts.Head = v end,
+	})
+	tb:AddToggle("TB_Body", {
+		Text = "Body",
+		Default = true,
+		Callback = function(v) TriggerBot.Settings.Parts.Body = v end,
+	})
+	tb:AddToggle("TB_Root", {
+		Text = "Root",
+		Default = true,
+		Callback = function(v) TriggerBot.Settings.Parts.Root = v end,
+	})
+	tb:AddToggle("TB_Legs", {
+		Text = "Legs",
+		Default = true,
+		Callback = function(v) TriggerBot.Settings.Parts.Legs = v end,
+	})
+	tb:AddToggle("TB_Feet", {
+		Text = "Feet",
+		Default = true,
+		Callback = function(v) TriggerBot.Settings.Parts.Feet = v end,
 	})
 end
 

@@ -1,5 +1,8 @@
 -- combat/SilentAim.lua
--- Redirects ONLY Remotes.Fire aimDir. Does not touch Melee/Equip/other remotes.
+-- Redirects Remotes.Fire aimDir toward target.
+-- Mutates the payload table in-place (same reference the game passed)
+-- so the server still receives a valid Fire call.
+-- VisibleCheck defaults OFF so walls don't zero your fire rate.
 
 local Services = (_G.__kasbah_req("core/Services"))
 local Target = (_G.__kasbah_req("combat/Target"))
@@ -14,12 +17,14 @@ local SilentAim = {
 		HitChance = 100,
 		IgnoreFOV = false,
 		AutoFire = false,
+		VisibleCheck = false, -- default off per request
+		RecoilComp = 0, -- degrees pitch bias toward ground
 	},
 }
 
 local hooked = false
 local oldNamecall
-local fireRemote -- cached
+local fireRemote
 
 local function resolveFireRemote()
 	if fireRemote and fireRemote.Parent then
@@ -31,20 +36,22 @@ local function resolveFireRemote()
 	return fireRemote
 end
 
-local function isFirePayload(args)
-	-- Game Fire payload always has weaponId + origin + aimDir + shotTime
-	if typeof(args[1]) ~= "table" then return false end
-	local t = args[1]
-	return t.weaponId ~= nil and typeof(t.aimDir) == "Vector3" and typeof(t.origin) == "Vector3"
+local function isFirePayload(tbl)
+	if typeof(tbl) ~= "table" then return false end
+	-- real gun Fire always has weaponId; Melee does not
+	return tbl.weaponId ~= nil
+		and typeof(tbl.aimDir) == "Vector3"
+		and typeof(tbl.origin) == "Vector3"
 end
 
-local function applySilent(args)
+local function applySilent(payload)
 	if not SilentAim.Enabled then return end
 	if not Target.rollHitChance() then return end
 
 	Target.Settings.FOV = SilentAim.Settings.FOV
 	Target.Settings.IgnoreFOV = SilentAim.Settings.IgnoreFOV
 	Target.Settings.HitPart = SilentAim.Settings.HitPart
+	Target.Settings.VisibleCheck = SilentAim.Settings.VisibleCheck
 	Target.Settings.HitChance = 100
 
 	local best = Target.getBest({
@@ -54,33 +61,44 @@ local function applySilent(args)
 	})
 	if not best then return end
 
-	local origin = args[1].origin
-	local dir = best.Position - origin
-	if dir.Magnitude < 0.05 then return end
-	args[1].aimDir = dir.Unit
+	local origin = payload.origin
+	local aimPos = best.Position
+	-- Recoil compensation: bias aim point downward so server-applied
+	-- vertical climb still lands near the target.
+	local comp = SilentAim.Settings.RecoilComp or 0
+	if comp > 0 then
+		local dist = (aimPos - origin).Magnitude
+		aimPos = aimPos - Vector3.new(0, math.rad(comp) * dist, 0)
+	end
+	local dir = aimPos - origin
+	local mag = dir.Magnitude
+	if mag < 0.05 then return end
+
+	-- Replace aimDir in-place on the same table the game constructed.
+	-- Centering the shot axis on the target is the only reliable way
+	-- to counter server-side spread (mean of the cone sits on target).
+	payload.aimDir = dir.Unit
 end
 
 function SilentAim.hook()
 	if hooked then return end
-	if not hookmetamethod or not getnamecallmethod then
-		warn("[SilentAim] executor missing hookmetamethod — silent aim disabled")
+	if type(hookmetamethod) ~= "function" or type(getnamecallmethod) ~= "function" then
+		warn("[SilentAim] executor missing hookmetamethod")
 		return
 	end
 	hooked = true
 
-	oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+	local newcc = newcclosure or function(f) return f end
+
+	oldNamecall = hookmetamethod(game, "__namecall", newcc(function(self, ...)
 		local method = getnamecallmethod()
-		if method == "FireServer" then
-			-- only intercept the exact Fire remote, never others
+		if method == "FireServer" and SilentAim.Enabled then
 			local fire = resolveFireRemote()
-			if fire and self == fire then
-				local args = { ... }
-				if isFirePayload(args) and SilentAim.Enabled then
-					local ok, err = pcall(applySilent, args)
-					if not ok then
-						warn("[SilentAim] apply error:", err)
-					end
-					return oldNamecall(self, unpack(args))
+			if fire and rawequal(self, fire) then
+				local a1 = ...
+				if isFirePayload(a1) then
+					-- mutate the same table reference the game built
+					pcall(applySilent, a1)
 				end
 			end
 		end
@@ -96,7 +114,6 @@ function SilentAim.setEnabled(v)
 end
 
 function SilentAim.hasValidTarget()
-	-- never report a target if local character is dead / loading
 	local char = Services.LocalPlayer.Character
 	if not char then return false end
 	local hum = char:FindFirstChildOfClass("Humanoid")
@@ -105,6 +122,8 @@ function SilentAim.hasValidTarget()
 	Target.Settings.FOV = SilentAim.Settings.FOV
 	Target.Settings.IgnoreFOV = SilentAim.Settings.IgnoreFOV
 	Target.Settings.HitPart = SilentAim.Settings.HitPart
+	Target.Settings.VisibleCheck = SilentAim.Settings.VisibleCheck
+
 	return Target.getBest({
 		FOV = SilentAim.Settings.FOV,
 		IgnoreFOV = SilentAim.Settings.IgnoreFOV,

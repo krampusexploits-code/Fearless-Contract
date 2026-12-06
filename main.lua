@@ -31,6 +31,7 @@ local Services = req("core/Services")
 local SilentAim = req("combat/SilentAim")
 local Aimbot = req("combat/Aimbot")
 local AutoFire = req("combat/AutoFire")
+local TriggerBot = req("combat/TriggerBot")
 local ESP = req("visuals/ESP")
 local FOV = req("visuals/FOV")
 local Speed = req("movement/Speed")
@@ -79,6 +80,7 @@ local deps = {
 	SilentAim = SilentAim,
 	Aimbot = Aimbot,
 	AutoFire = AutoFire,
+	TriggerBot = TriggerBot,
 	ESP = ESP,
 	Speed = Speed,
 	Fly = Fly,
@@ -94,6 +96,7 @@ req("ui/Tabs/Settings").build(Window, deps)
 -- SilentAim.hook() deferred until toggle
 Aimbot.start()
 AutoFire.start()
+TriggerBot.start()
 ESP.start()
 FOV.start()
 Speed.start()

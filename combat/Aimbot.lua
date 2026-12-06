@@ -14,7 +14,7 @@ local Aimbot = {
 		HitPart = "Head",
 		Smoothing = 0.25,
 		TeamCheck = true,
-		VisibleCheck = true,
+		VisibleCheck = false,
 	},
 	BindMode = "Hold",
 	BoundKey = Enum.UserInputType.MouseButton2,
