@@ -1,6 +1,5 @@
 -- misc/NoSpread.lua
--- Zeroes client Spread.totalError / shotBloom when enabled.
--- Server may still apply its own cone; this removes local prediction error.
+-- Soft wrap of Spread API. Safe on frozen modules.
 
 local Services = (_G.__kasbah_req("core/Services"))
 
@@ -8,6 +7,20 @@ local NoSpread = {
 	Enabled = false,
 	_hooked = false,
 }
+
+local function softWrap(tbl, key, zeroRet)
+	if type(tbl) ~= "table" then return end
+	local old = rawget(tbl, key) or tbl[key]
+	if type(old) ~= "function" then return end
+	pcall(function()
+		tbl[key] = function(...)
+			if NoSpread.Enabled then
+				return table.unpack(zeroRet)
+			end
+			return old(...)
+		end
+	end)
+end
 
 local function tryPatch()
 	local shared = Services.ReplicatedStorage:FindFirstChild("Shared")
@@ -18,34 +31,9 @@ local function tryPatch()
 	if not mod then return end
 	local ok, spread = pcall(require, mod)
 	if not ok or type(spread) ~= "table" then return end
-
-	if spread.totalError then
-		local old = spread.totalError
-		spread.totalError = function(...)
-			if NoSpread.Enabled then
-				return 0, 0
-			end
-			return old(...)
-		end
-	end
-	if spread.shotBloom then
-		local old = spread.shotBloom
-		spread.shotBloom = function(...)
-			if NoSpread.Enabled then
-				return 0, 0
-			end
-			return old(...)
-		end
-	end
-	if spread.bloomAt then
-		local old = spread.bloomAt
-		spread.bloomAt = function(...)
-			if NoSpread.Enabled then
-				return 0
-			end
-			return old(...)
-		end
-	end
+	softWrap(spread, "totalError", { 0, 0 })
+	softWrap(spread, "shotBloom", { 0, 0 })
+	softWrap(spread, "bloomAt", { 0 })
 end
 
 function NoSpread.setEnabled(v)

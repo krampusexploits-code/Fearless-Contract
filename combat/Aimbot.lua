@@ -1,5 +1,6 @@
 -- combat/Aimbot.lua
 -- Camera smoothing toward selected hit part (hold default: RightMouse)
+-- Skips when local character is dead or missing (loading / restart).
 
 local Services = (_G.__kasbah_req("core/Services"))
 local Target = (_G.__kasbah_req("combat/Target"))
@@ -11,21 +12,26 @@ local Aimbot = {
 		ShowFOV = true,
 		FOVColor = Color3.fromRGB(80, 180, 255),
 		HitPart = "Head",
-		Smoothing = 0.25, -- 0 = instant, higher = slower
+		Smoothing = 0.25,
 		TeamCheck = true,
 		VisibleCheck = true,
 	},
-	-- keybind state driven from UI
-	BindMode = "Hold", -- Hold | Toggle | Always
+	BindMode = "Hold",
 	BoundKey = Enum.UserInputType.MouseButton2,
-	Active = false, -- for Toggle mode
+	Active = false,
 }
+
+local function localAlive()
+	local char = Services.LocalPlayer.Character
+	if not char then return false end
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	return hum ~= nil and hum.Health > 0
+end
 
 local function isBindDown()
 	local mode = Aimbot.BindMode
 	if mode == "Always" then return true end
 	if mode == "Toggle" then return Aimbot.Active end
-	-- Hold
 	local key = Aimbot.BoundKey
 	if typeof(key) == "EnumItem" and key.EnumType == Enum.UserInputType then
 		return Services.UserInputService:IsMouseButtonPressed(key)
@@ -38,6 +44,7 @@ end
 
 function Aimbot.step(dt)
 	if not Aimbot.Enabled then return end
+	if not localAlive() then return end
 	if not isBindDown() then return end
 
 	local cam = Services.Camera

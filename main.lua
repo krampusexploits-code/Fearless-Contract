@@ -91,7 +91,7 @@ req("ui/Tabs/Visuals").build(Window, deps)
 req("ui/Tabs/Misc").build(Window, deps)
 req("ui/Tabs/Settings").build(Window, deps)
 
-SilentAim.hook()
+-- SilentAim.hook() deferred until toggle
 Aimbot.start()
 AutoFire.start()
 ESP.start()
