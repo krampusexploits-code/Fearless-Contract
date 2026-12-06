@@ -1,8 +1,7 @@
 -- combat/SilentAim.lua
--- Redirects Remotes.Fire aimDir toward target.
--- Mutates the payload table in-place (same reference the game passed)
--- so the server still receives a valid Fire call.
--- VisibleCheck defaults OFF so walls don't zero your fire rate.
+-- Prefer hookfunction on Remotes.Fire.FireServer (isolated to that remote).
+-- Falls back to namecall only if hookfunction is missing.
+-- When disabled or no target, zero mutation — passthrough only.
 
 local Services = (_G.__kasbah_req("core/Services"))
 local Target = (_G.__kasbah_req("combat/Target"))
@@ -17,28 +16,15 @@ local SilentAim = {
 		HitChance = 100,
 		IgnoreFOV = false,
 		AutoFire = false,
-		VisibleCheck = false, -- default off per request
-		RecoilComp = 0, -- degrees pitch bias toward ground
+		VisibleCheck = false,
+		RecoilComp = 0,
 	},
 }
 
 local hooked = false
-local oldNamecall
-local fireRemote
-
-local function resolveFireRemote()
-	if fireRemote and fireRemote.Parent then
-		return fireRemote
-	end
-	local remotes = Services.ReplicatedStorage:FindFirstChild("Remotes")
-	if not remotes then return nil end
-	fireRemote = remotes:FindFirstChild("Fire")
-	return fireRemote
-end
 
 local function isFirePayload(tbl)
 	if typeof(tbl) ~= "table" then return false end
-	-- real gun Fire always has weaponId; Melee does not
 	return tbl.weaponId ~= nil
 		and typeof(tbl.aimDir) == "Vector3"
 		and typeof(tbl.origin) == "Vector3"
@@ -59,51 +45,77 @@ local function applySilent(payload)
 		IgnoreFOV = SilentAim.Settings.IgnoreFOV,
 		HitPart = SilentAim.Settings.HitPart,
 	})
-	if not best then return end
+	if not best then return end -- critical: leave payload alone
 
 	local origin = payload.origin
 	local aimPos = best.Position
-	-- Recoil compensation: bias aim point downward so server-applied
-	-- vertical climb still lands near the target.
 	local comp = SilentAim.Settings.RecoilComp or 0
 	if comp > 0 then
 		local dist = (aimPos - origin).Magnitude
 		aimPos = aimPos - Vector3.new(0, math.rad(comp) * dist, 0)
 	end
 	local dir = aimPos - origin
-	local mag = dir.Magnitude
-	if mag < 0.05 then return end
-
-	-- Replace aimDir in-place on the same table the game constructed.
-	-- Centering the shot axis on the target is the only reliable way
-	-- to counter server-side spread (mean of the cone sits on target).
+	if dir.Magnitude < 0.05 then return end
 	payload.aimDir = dir.Unit
+end
+
+local function getFireRemote()
+	local remotes = Services.ReplicatedStorage:FindFirstChild("Remotes")
+	if not remotes then return nil end
+	return remotes:FindFirstChild("Fire")
 end
 
 function SilentAim.hook()
 	if hooked then return end
-	if type(hookmetamethod) ~= "function" or type(getnamecallmethod) ~= "function" then
-		warn("[SilentAim] executor missing hookmetamethod")
+
+	local remote = getFireRemote()
+	if not remote then
+		-- retry shortly; remotes may not exist at inject time
+		task.delay(1, function()
+			if not hooked then SilentAim.hook() end
+		end)
 		return
 	end
-	hooked = true
 
-	local newcc = newcclosure or function(f) return f end
+	-- Preferred: hook only this remote's FireServer
+	if type(hookfunction) == "function" then
+		local ok, err = pcall(function()
+			local old
+			old = hookfunction(remote.FireServer, function(self, payload, ...)
+				if SilentAim.Enabled and isFirePayload(payload) then
+					pcall(applySilent, payload)
+				end
+				return old(self, payload, ...)
+			end)
+		end)
+		if ok then
+			hooked = true
+			return
+		end
+		warn("[SilentAim] hookfunction failed:", err)
+	end
 
-	oldNamecall = hookmetamethod(game, "__namecall", newcc(function(self, ...)
-		local method = getnamecallmethod()
-		if method == "FireServer" and SilentAim.Enabled then
-			local fire = resolveFireRemote()
-			if fire and rawequal(self, fire) then
-				local a1 = ...
-				if isFirePayload(a1) then
-					-- mutate the same table reference the game built
-					pcall(applySilent, a1)
+	-- Fallback: namecall, still gated hard
+	if type(hookmetamethod) == "function" and type(getnamecallmethod) == "function" then
+		local newcc = newcclosure or function(f) return f end
+		local oldNamecall
+		oldNamecall = hookmetamethod(game, "__namecall", newcc(function(self, ...)
+			if SilentAim.Enabled and getnamecallmethod() == "FireServer" then
+				local fire = getFireRemote()
+				if fire and self == fire then
+					local payload = ...
+					if isFirePayload(payload) then
+						pcall(applySilent, payload)
+					end
 				end
 			end
-		end
-		return oldNamecall(self, ...)
-	end))
+			return oldNamecall(self, ...)
+		end))
+		hooked = true
+		return
+	end
+
+	warn("[SilentAim] no hookfunction/hookmetamethod — silent aim unavailable")
 end
 
 function SilentAim.setEnabled(v)

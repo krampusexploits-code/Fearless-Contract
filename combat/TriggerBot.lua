@@ -1,16 +1,16 @@
 -- combat/TriggerBot.lua
--- Clicks when the crosshair ray hits a whitelisted enemy hit part.
--- Reaction delay 0–500 ms. Independent of Silent Aim.
+-- Shoots when camera look ray hits an enemy character.
+-- Uses mouse1click / press-release; reaction delay 0–500ms.
+-- Hit-part filter is a multi dropdown (all selected by default).
 
 local Services = (_G.__kasbah_req("core/Services"))
 local PlayersUtil = (_G.__kasbah_req("core/Players"))
-local Character = (_G.__kasbah_req("core/Character"))
 
 local TriggerBot = {
 	Enabled = false,
 	Settings = {
 		ReactionMs = 50,
-		-- whitelist: all on by default
+		-- set of allowed zones; dropdown multi writes this
 		Parts = {
 			Head = true,
 			Body = true,
@@ -19,7 +19,7 @@ local TriggerBot = {
 			Legs = true,
 		},
 		TeamCheck = true,
-		MaxDistance = 400,
+		MaxDistance = 500,
 	},
 	_pending = false,
 	_lastFire = 0,
@@ -29,14 +29,17 @@ local rayParams = RaycastParams.new()
 rayParams.FilterType = Enum.RaycastFilterType.Exclude
 rayParams.IgnoreWater = true
 
-local PART_TO_ZONE = {
+local NAME_ZONE = {
 	Head = "Head",
 	UpperTorso = "Body",
 	LowerTorso = "Body",
 	Torso = "Body",
 	HumanoidRootPart = "Root",
+	RootPart = "Root",
 	LeftFoot = "Feet",
 	RightFoot = "Feet",
+	["Left Leg"] = "Feet",
+	["Right Leg"] = "Feet",
 	LeftUpperLeg = "Legs",
 	RightUpperLeg = "Legs",
 	LeftLowerLeg = "Legs",
@@ -50,69 +53,69 @@ local function localAlive()
 	return hum ~= nil and hum.Health > 0
 end
 
-local function click()
+local function doClick()
+	-- try several input paths; this game is picky
+	local ok = false
+	if type(mouse1click) == "function" then
+		pcall(mouse1click)
+		ok = true
+	end
+	if not ok and type(mouse1press) == "function" then
+		pcall(mouse1press)
+		task.wait(0.04)
+		pcall(mouse1release)
+		ok = true
+	end
 	pcall(function()
-		if mouse1click then
-			mouse1click()
-			return
-		end
-		if mouse1press and mouse1release then
-			mouse1press()
-			task.wait(0.02)
-			mouse1release()
-			return
-		end
 		local vim = game:GetService("VirtualInputManager")
-		if vim then
-			local pos = Services.UserInputService:GetMouseLocation()
-			vim:SendMouseButtonEvent(pos.X, pos.Y, 0, true, game, 1)
-			task.wait(0.02)
-			vim:SendMouseButtonEvent(pos.X, pos.Y, 0, false, game, 1)
-		end
+		local pos = Services.UserInputService:GetMouseLocation()
+		vim:SendMouseButtonEvent(pos.X, pos.Y, 0, true, game, 1)
+		task.wait(0.04)
+		vim:SendMouseButtonEvent(pos.X, pos.Y, 0, false, game, 1)
 	end)
 end
 
-local function crosshairHit()
+local function enemyUnderCrosshair()
 	local cam = Services.Camera
 	local lp = Services.LocalPlayer
-	if not cam or not lp then return nil end
-	local char = lp.Character
-	local filter = {}
-	if char then table.insert(filter, char) end
+	if not cam or not lp then return false end
+
+	local filter = { lp.Character }
 	rayParams.FilterDescendantsInstances = filter
 
-	local origin = cam.CFrame.Position
-	local dir = cam.CFrame.LookVector * (TriggerBot.Settings.MaxDistance or 400)
-	local result = Services.Workspace:Raycast(origin, dir, rayParams)
-	if not result or not result.Instance then return nil end
+	local result = Services.Workspace:Raycast(
+		cam.CFrame.Position,
+		cam.CFrame.LookVector * (TriggerBot.Settings.MaxDistance or 500),
+		rayParams
+	)
+	if not result or not result.Instance then return false end
 
-	local inst = result.Instance
-	local model = inst:FindFirstAncestorOfClass("Model")
-	if not model then return nil end
+	local model = result.Instance:FindFirstAncestorOfClass("Model")
+	if not model then return false end
 	local hum = model:FindFirstChildOfClass("Humanoid")
-	if not hum or hum.Health <= 0 then return nil end
+	if not hum or hum.Health <= 0 then return false end
 
-	-- resolve player
-	local victim = Services.Players:GetPlayerFromCharacter(model)
-	if not victim or victim == lp then return nil end
+	local plr = Services.Players:GetPlayerFromCharacter(model)
+	if not plr or plr == lp then return false end
+
 	if TriggerBot.Settings.TeamCheck then
 		local enemies = PlayersUtil.getEnemies({ teamCheck = true })
-		local ok = false
+		local found = false
 		for _, e in ipairs(enemies) do
-			if e.Player == victim then ok = true break end
+			if e.Player == plr then found = true break end
 		end
-		if not ok then return nil end
+		if not found then return false end
 	end
 
-	local zone = PART_TO_ZONE[inst.Name]
-	if not zone then
-		-- unknown part: treat as Body if it's a BasePart on the character
-		zone = "Body"
+	local zone = NAME_ZONE[result.Instance.Name] or "Body"
+	-- if user cleared all parts, treat as none
+	local any = false
+	for _, v in pairs(TriggerBot.Settings.Parts) do
+		if v then any = true break end
 	end
-	if not TriggerBot.Settings.Parts[zone] then
-		return nil
-	end
-	return victim, zone
+	if not any then return false end
+	if not TriggerBot.Settings.Parts[zone] then return false end
+	return true
 end
 
 function TriggerBot.step()
@@ -122,19 +125,17 @@ function TriggerBot.step()
 	if Services.UserInputService:GetFocusedTextBox() then return end
 
 	local now = os.clock()
-	local gap = (TriggerBot.Settings.ReactionMs or 0) / 1000
-	if now - TriggerBot._lastFire < math.max(gap, 0.05) then return end
+	local minGap = math.max((TriggerBot.Settings.ReactionMs or 0) / 1000, 0.08)
+	if now - TriggerBot._lastFire < minGap then return end
 
-	local victim = crosshairHit()
-	if not victim then return end
+	if not enemyUnderCrosshair() then return end
 
 	TriggerBot._pending = true
 	local delay = (TriggerBot.Settings.ReactionMs or 0) / 1000
 	task.delay(delay, function()
-		-- re-check still on target after reaction time
-		if TriggerBot.Enabled and localAlive() and crosshairHit() then
+		if TriggerBot.Enabled and localAlive() and enemyUnderCrosshair() then
 			TriggerBot._lastFire = os.clock()
-			click()
+			doClick()
 		end
 		TriggerBot._pending = false
 	end)
