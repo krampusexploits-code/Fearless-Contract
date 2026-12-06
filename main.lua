@@ -28,9 +28,8 @@ local ThemeManager = loadstring(game:HttpGet(linoria .. "addons/ThemeManager.lua
 local SaveManager = loadstring(game:HttpGet(linoria .. "addons/SaveManager.lua"))()
 
 local Services = req("core/Services")
-local SilentAim = req("combat/SilentAim")
+local Ragebot = req("combat/Ragebot")
 local Aimbot = req("combat/Aimbot")
-local AutoFire = req("combat/AutoFire")
 local TriggerBot = req("combat/TriggerBot")
 local SkinChanger = req("misc/SkinChanger")
 local ESP = req("visuals/ESP")
@@ -76,9 +75,8 @@ local deps = {
 	Library = Library,
 	ThemeManager = ThemeManager,
 	SaveManager = SaveManager,
-	SilentAim = SilentAim,
+	Ragebot = Ragebot,
 	Aimbot = Aimbot,
-	AutoFire = AutoFire,
 	TriggerBot = TriggerBot,
 	SkinChanger = SkinChanger,
 	ESP = ESP,
@@ -94,9 +92,8 @@ req("ui/Tabs/Misc").build(Window, deps)
 req("ui/Tabs/Skins").build(Window, deps)
 req("ui/Tabs/Settings").build(Window, deps)
 
--- SilentAim.hook() deferred until toggle
 Aimbot.start()
-AutoFire.start()
+Ragebot.start()
 TriggerBot.start()
 ESP.start()
 FOV.start()
@@ -105,13 +102,12 @@ Fly.start()
 
 Aimbot.BindMode = "Hold"
 Aimbot.BoundKey = Enum.UserInputType.MouseButton2
-SilentAim.Settings._keyMode = "Always"
 
 Library:Notify("Fearless Contract loaded. Menu unlocks cursor.", 4)
 
 Library:OnUnload(function()
 	ESP.Enabled = false
-	SilentAim.setEnabled(false)
+	Ragebot.setEnabled(false)
 	Aimbot.Enabled = false
 	Fly.setEnabled(false)
 	Speed.Enabled = false

@@ -1,77 +1,34 @@
 -- ui/Tabs/Combat.lua
 
 local function build(Window, deps)
-	local SilentAim = deps.SilentAim
+	local Ragebot = deps.Ragebot
 	local Aimbot = deps.Aimbot
-	local AutoFire = deps.AutoFire
 	local TriggerBot = deps.TriggerBot
 
 	local tab = Window:AddTab("Assistance")
 
-	local sa = tab:AddLeftGroupbox("Silent Aim")
-	sa:AddToggle("SA_Enabled", {
+	local rb = tab:AddLeftGroupbox("Ragebot")
+	rb:AddToggle("RB_Enabled", {
 		Text = "Enabled",
 		Default = false,
-		Callback = function(v) SilentAim.setEnabled(v) end,
-	}):AddKeyPicker("SA_Key", {
-		Default = "None",
-		Mode = "Toggle",
-		Text = "Silent Aim",
-		Callback = function(v)
-			if SilentAim.Settings._keyMode == "Toggle" then
-				SilentAim.setEnabled(v)
-			end
-		end,
+		Callback = function(v) Ragebot.setEnabled(v) end,
 	})
-	sa:AddDropdown("SA_BindMode", {
-		Text = "Key Mode",
-		Values = { "Always", "Toggle", "Hold" },
-		Default = 1,
-		Callback = function(v) SilentAim.Settings._keyMode = v end,
-	})
-	sa:AddSlider("SA_FOV", {
-		Text = "FOV", Default = 120, Min = 10, Max = 600, Rounding = 0,
-		Callback = function(v) SilentAim.Settings.FOV = v end,
-	})
-	sa:AddToggle("SA_ShowFOV", {
-		Text = "Show FOV", Default = true,
-		Callback = function(v) SilentAim.Settings.ShowFOV = v end,
-	}):AddColorPicker("SA_FOVColor", {
-		Default = Color3.fromRGB(255, 80, 80), Title = "Silent FOV",
-		Callback = function(c) SilentAim.Settings.FOVColor = c end,
-	})
-	sa:AddDropdown("SA_HitPart", {
+	rb:AddLabel("Locks visible enemies, shoots, autostops")
+	rb:AddDropdown("RB_HitPart", {
 		Text = "Hit Part",
-		Values = { "Head", "Root", "Body", "Feet", "Random", "Closest" },
+		Values = { "Head", "Root", "Body", "Feet", "Closest" },
 		Default = 1,
-		Callback = function(v) SilentAim.Settings.HitPart = v end,
+		Callback = function(v) Ragebot.Settings.HitPart = v end,
 	})
-	sa:AddSlider("SA_HitChance", {
-		Text = "Hit Chance %", Default = 100, Min = 0, Max = 100, Rounding = 0,
-		Callback = function(v) SilentAim.Settings.HitChance = v end,
+	rb:AddToggle("RB_TeamCheck", {
+		Text = "Team Check",
+		Default = false,
+		Callback = function(v) Ragebot.Settings.TeamCheck = v end,
 	})
-	sa:AddToggle("SA_IgnoreFOV", {
-		Text = "Ignore FOV", Default = false,
-		Callback = function(v) SilentAim.Settings.IgnoreFOV = v end,
-	})
-	sa:AddToggle("SA_Visible", {
-		Text = "Visible Check", Default = false,
-		Callback = function(v) SilentAim.Settings.VisibleCheck = v end,
-	})
-	sa:AddToggle("SA_TeamCheck", {
-		Text = "Team Check", Default = false,
-		Callback = function(v) SilentAim.Settings.TeamCheck = v end,
-	})
-	sa:AddToggle("SA_AutoFire", {
-		Text = "Auto Fire", Default = false,
-		Callback = function(v)
-			SilentAim.Settings.AutoFire = v
-			AutoFire.Enabled = v
-		end,
-	})
-	sa:AddSlider("SA_RecoilComp", {
-		Text = "Recoil Comp (pitch)", Default = 0, Min = 0, Max = 5, Rounding = 2,
-		Callback = function(v) SilentAim.Settings.RecoilComp = v end,
+	rb:AddToggle("RB_Autostop", {
+		Text = "Autostop",
+		Default = true,
+		Callback = function(v) Ragebot.Settings.Autostop = v end,
 	})
 
 	local ab = tab:AddRightGroupbox("Aimbot")
@@ -129,7 +86,6 @@ local function build(Window, deps)
 		Default = { 1, 2, 3, 4, 5 },
 		Multi = true,
 		Callback = function(value)
-			-- Linoria multi: value is map { Head = true, ... } or list depending on version
 			local parts = { Head = false, Body = false, Root = false, Legs = false, Feet = false }
 			if typeof(value) == "table" then
 				local anyKey = false

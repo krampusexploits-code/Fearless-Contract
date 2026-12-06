@@ -1,72 +1,59 @@
 -- visuals/FOV.lua
--- Draws FOV circles for Silent Aim and Aimbot
+-- Aimbot FOV circle only (Silent Aim replaced by Ragebot)
 
 local Services = (_G.__kasbah_req("core/Services"))
-local SilentAim = (_G.__kasbah_req("combat/SilentAim"))
 local Aimbot = (_G.__kasbah_req("combat/Aimbot"))
 
 local FOV = {
-	SilentCircle = nil,
 	AimbotCircle = nil,
 }
 
-local function ensureCircle(existing, color)
-	if existing and existing.Parent then
-		return existing
+local function ensure()
+	local gui = Services.PlayerGui:FindFirstChild("KasbahFOV")
+	if not gui then
+		gui = Instance.new("ScreenGui")
+		gui.Name = "KasbahFOV"
+		gui.IgnoreGuiInset = true
+		gui.ResetOnSpawn = false
+		gui.Parent = Services.PlayerGui
 	end
-	local g = Instance.new("ScreenGui")
-	g.Name = "KasbahFOV"
-	g.IgnoreGuiInset = true
-	g.ResetOnSpawn = false
-	pcall(function()
-		g.Parent = Services.CoreGui
-	end)
-	if not g.Parent then
-		g.Parent = Services.LocalPlayer:WaitForChild("PlayerGui")
+	if not FOV.AimbotCircle then
+		local c = Instance.new("Frame")
+		c.Name = "AimbotFOV"
+		c.AnchorPoint = Vector2.new(0.5, 0.5)
+		c.BackgroundTransparency = 1
+		c.Size = UDim2.fromOffset(100, 100)
+		c.Parent = gui
+		local stroke = Instance.new("UIStroke")
+		stroke.Thickness = 1
+		stroke.Parent = c
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(1, 0)
+		corner.Parent = c
+		FOV.AimbotCircle = c
 	end
-	local frame = Instance.new("Frame")
-	frame.BackgroundTransparency = 1
-	frame.AnchorPoint = Vector2.new(0.5, 0.5)
-	frame.Parent = g
-	local stroke = Instance.new("UIStroke")
-	stroke.Thickness = 1.5
-	stroke.Color = color
-	stroke.Parent = frame
-	local corner = Instance.new("UICorner")
-	corner.CornerRadius = UDim.new(1, 0)
-	corner.Parent = frame
-	return { Gui = g, Frame = frame, Stroke = stroke }
-end
-
-local function updateCircle(obj, enabled, radius, color)
-	if not obj then return end
-	obj.Gui.Enabled = enabled and true or false
-	if not enabled then return end
-	local cam = Services.Camera
-	if not cam then return end
-	local center = cam.ViewportSize / 2
-	obj.Frame.Position = UDim2.fromOffset(center.X, center.Y)
-	obj.Frame.Size = UDim2.fromOffset(radius * 2, radius * 2)
-	obj.Stroke.Color = color
 end
 
 function FOV.start()
-	FOV.SilentCircle = ensureCircle(FOV.SilentCircle, SilentAim.Settings.FOVColor)
-	FOV.AimbotCircle = ensureCircle(FOV.AimbotCircle, Aimbot.Settings.FOVColor)
-
 	Services.RunService.RenderStepped:Connect(function()
-		updateCircle(
-			FOV.SilentCircle,
-			SilentAim.Enabled and SilentAim.Settings.ShowFOV,
-			SilentAim.Settings.FOV,
-			SilentAim.Settings.FOVColor
-		)
-		updateCircle(
-			FOV.AimbotCircle,
-			Aimbot.Enabled and Aimbot.Settings.ShowFOV,
-			Aimbot.Settings.FOV,
-			Aimbot.Settings.FOVColor
-		)
+		ensure()
+		local cam = Services.Camera
+		local c = FOV.AimbotCircle
+		if not c then return end
+		local show = Aimbot.Enabled and Aimbot.Settings.ShowFOV
+		c.Visible = show and true or false
+		if not show then return end
+		local fov = Aimbot.Settings.FOV or 150
+		-- approximate pixel radius from FOV degrees at screen center
+		local viewport = cam.ViewportSize
+		local dist = viewport.Y * 0.5 / math.tan(math.rad(cam.FieldOfView * 0.5))
+		local radius = dist * math.tan(math.rad(fov * 0.5))
+		c.Position = UDim2.fromOffset(viewport.X * 0.5, viewport.Y * 0.5)
+		c.Size = UDim2.fromOffset(radius * 2, radius * 2)
+		local stroke = c:FindFirstChildOfClass("UIStroke")
+		if stroke then
+			stroke.Color = Aimbot.Settings.FOVColor or Color3.fromRGB(80, 180, 255)
+		end
 	end)
 end
 
