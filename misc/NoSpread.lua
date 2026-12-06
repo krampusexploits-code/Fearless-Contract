@@ -1,5 +1,5 @@
 -- misc/NoSpread.lua
--- Soft wrap of Spread API. Safe on frozen modules.
+-- hookfunction on Spread functions (frozen-table safe)
 
 local Services = (_G.__kasbah_req("core/Services"))
 
@@ -8,17 +8,17 @@ local NoSpread = {
 	_hooked = false,
 }
 
-local function softWrap(tbl, key, zeroRet)
-	if type(tbl) ~= "table" then return end
-	local old = rawget(tbl, key) or tbl[key]
-	if type(old) ~= "function" then return end
+local function hookFn(fn, nRet)
+	if type(fn) ~= "function" or type(hookfunction) ~= "function" then return end
 	pcall(function()
-		tbl[key] = function(...)
+		local old
+		old = hookfunction(fn, function(...)
 			if NoSpread.Enabled then
-				return table.unpack(zeroRet)
+				if nRet == 2 then return 0, 0 end
+				return 0
 			end
 			return old(...)
-		end
+		end)
 	end)
 end
 
@@ -31,9 +31,9 @@ local function tryPatch()
 	if not mod then return end
 	local ok, spread = pcall(require, mod)
 	if not ok or type(spread) ~= "table" then return end
-	softWrap(spread, "totalError", { 0, 0 })
-	softWrap(spread, "shotBloom", { 0, 0 })
-	softWrap(spread, "bloomAt", { 0 })
+	if spread.totalError then hookFn(spread.totalError, 2) end
+	if spread.shotBloom then hookFn(spread.shotBloom, 2) end
+	if spread.bloomAt then hookFn(spread.bloomAt, 1) end
 end
 
 function NoSpread.setEnabled(v)

@@ -11,7 +11,7 @@ local Target = {
 		IgnoreFOV = false,
 		HitPart = "Head", -- Head | Root | Body | Feet | Random | Closest
 		HitChance = 100,
-		TeamCheck = true,
+		TeamCheck = false,
 		VisibleCheck = false,
 		MaxDistance = 500,
 	},

@@ -1,5 +1,5 @@
 -- misc/NoRecoil.lua
--- Soft wrap of Recoil/CameraRecoil. Never mutates frozen tables; no-ops if require fails.
+-- hookfunction on the function objects (works even if module table is frozen)
 
 local Services = (_G.__kasbah_req("core/Services"))
 
@@ -8,29 +8,23 @@ local NoRecoil = {
 	_hooked = false,
 }
 
-local function softWrap(tbl, key)
-	if type(tbl) ~= "table" then return end
-	local old = rawget(tbl, key) or tbl[key]
-	if type(old) ~= "function" then return end
-	-- if table is frozen, assignment will error — pcall it
+local function hookFn(fn, zeroArgs)
+	if type(fn) ~= "function" or type(hookfunction) ~= "function" then return false end
 	local ok = pcall(function()
-		tbl[key] = function(...)
+		local old
+		old = hookfunction(fn, function(...)
 			if NoRecoil.Enabled then
-				if key == "offset" or key == "offsetAt" then
-					return 0, 0
-				end
-				-- kick: return inert table
+				if zeroArgs == 2 then return 0, 0 end
+				if zeroArgs == 1 then return 0 end
 				return {
 					state = {}, pattern = {}, tuning = {},
 					seed = 0, aimed = false, pitchPop = 0, yawPop = 0,
 				}
 			end
 			return old(...)
-		end
+		end)
 	end)
-	if not ok then
-		warn("[NoRecoil] could not wrap", key, "(module may be frozen)")
-	end
+	return ok
 end
 
 local function tryPatch()
@@ -44,9 +38,9 @@ local function tryPatch()
 		if mod then
 			local ok, api = pcall(require, mod)
 			if ok and type(api) == "table" then
-				softWrap(api, "offset")
-				softWrap(api, "offsetAt")
-				softWrap(api, "kick")
+				if api.offset then hookFn(api.offset, 2) end
+				if api.offsetAt then hookFn(api.offsetAt, 2) end
+				if api.kick then hookFn(api.kick, 0) end
 			end
 		end
 	end

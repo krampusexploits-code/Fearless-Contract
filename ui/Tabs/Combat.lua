@@ -58,6 +58,10 @@ local function build(Window, deps)
 		Text = "Visible Check", Default = false,
 		Callback = function(v) SilentAim.Settings.VisibleCheck = v end,
 	})
+	sa:AddToggle("SA_TeamCheck", {
+		Text = "Team Check", Default = false,
+		Callback = function(v) SilentAim.Settings.TeamCheck = v end,
+	})
 	sa:AddToggle("SA_AutoFire", {
 		Text = "Auto Fire", Default = false,
 		Callback = function(v)

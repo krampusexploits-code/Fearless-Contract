@@ -1,28 +1,27 @@
 -- misc/SkinChanger.lua
--- Uses SkinAction "Equip" / "Retry" like SkinInventory.
--- After equip, re-sends EquipSlot for the current slot so viewmodel refreshes
--- without dying.
+-- SkinAction Equip/Retry/Sync + force local SkinState snapshot when possible
+-- so viewmodel refreshes without dying.
 
 local Services = (_G.__kasbah_req("core/Services"))
 
 local SkinChanger = {
 	Weapons = {},
-	SkinsByWeapon = {}, -- weaponId -> { {id, name}, ... }
+	SkinsByWeapon = {},
 	Loaded = false,
 }
 
-local function netEvent(name)
+local function getRemote(name)
 	local remotes = Services.ReplicatedStorage:FindFirstChild("Remotes")
 	if remotes then
 		local r = remotes:FindFirstChild(name)
 		if r then return r end
 	end
-	-- fallback Shared.Net
 	local shared = Services.ReplicatedStorage:FindFirstChild("Shared")
-	if shared then
-		local ok, Net = pcall(require, shared:FindFirstChild("Net"))
+	if shared and shared:FindFirstChild("Net") then
+		local ok, Net = pcall(require, shared.Net)
 		if ok and Net and Net.event then
-			return Net.event(name)
+			local ok2, r = pcall(function() return Net.event(name) end)
+			if ok2 then return r end
 		end
 	end
 	return nil
@@ -34,35 +33,40 @@ local function loadCatalog()
 	local config = shared:FindFirstChild("Config")
 	if not config then return false end
 
-	local catMod = config:FindFirstChild("SkinCatalog")
-	local dataMod = config:FindFirstChild("SkinsData")
 	local catalog
-	if catMod then
-		local ok, c = pcall(require, catMod)
-		if ok then catalog = c end
-	end
-	if not catalog and dataMod then
-		local ok, d = pcall(require, dataMod)
-		if ok and d and d.all then
-			catalog = { all = d.all, byWeapon = {} }
-			for _, skin in ipairs(d.all) do
-				local w = skin.weaponId
-				catalog.byWeapon[w] = catalog.byWeapon[w] or {}
-				table.insert(catalog.byWeapon[w], skin)
+	for _, name in ipairs({ "SkinCatalog", "SkinsData" }) do
+		local mod = config:FindFirstChild(name)
+		if mod then
+			local ok, c = pcall(require, mod)
+			if ok and type(c) == "table" then
+				if c.byWeapon then
+					catalog = c
+					break
+				elseif c.all then
+					local byWeapon = {}
+					for _, skin in ipairs(c.all) do
+						local w = skin.weaponId
+						if w then
+							byWeapon[w] = byWeapon[w] or {}
+							table.insert(byWeapon[w], skin)
+						end
+					end
+					catalog = { all = c.all, byWeapon = byWeapon }
+					break
+				end
 			end
 		end
 	end
-	if not catalog then return false end
+	if not catalog or not catalog.byWeapon then return false end
 
-	local byW = catalog.byWeapon or {}
 	local weapons = {}
-	for weaponId, list in pairs(byW) do
+	for weaponId, list in pairs(catalog.byWeapon) do
 		table.insert(weapons, weaponId)
 		local skins = {}
 		for _, s in ipairs(list) do
 			table.insert(skins, {
 				id = s.id,
-				name = s.displayName or s.id,
+				name = s.displayName or tostring(s.id),
 			})
 		end
 		table.sort(skins, function(a, b) return a.name < b.name end)
@@ -83,44 +87,96 @@ function SkinChanger.skinNames(weaponId)
 	SkinChanger.ensure()
 	local list = SkinChanger.SkinsByWeapon[weaponId] or {}
 	local names = {}
-	for _, s in ipairs(list) do
-		table.insert(names, s.name)
-	end
+	for _, s in ipairs(list) do table.insert(names, s.name) end
 	return names, list
+end
+
+local function tryForceLocalSkinState(weaponId, skinId)
+	-- SkinState.changed:Connect(refreshViewmodel) — if we can write the
+	-- internal snapshot and fire changed, the gun updates client-side.
+	local shared = Services.ReplicatedStorage:FindFirstChild("Shared")
+	-- SkinState lives under client Controllers, not Shared — find via getloadedmodules
+	local skinStateMod
+	for _, m in ipairs(getloadedmodules and getloadedmodules() or {}) do
+		if m.Name == "SkinState" then
+			skinStateMod = m
+			break
+		end
+	end
+	if not skinStateMod then return false end
+	local ok, api = pcall(require, skinStateMod)
+	if not ok or type(api) ~= "table" or not api.get then return false end
+
+	local snap = api.get()
+	if type(snap) ~= "table" then
+		snap = { equipped = {}, chromas = {}, loaded = true, saving = false }
+	end
+	snap.equipped = type(snap.equipped) == "table" and snap.equipped or {}
+	snap.equipped[weaponId] = skinId
+	snap.loaded = true
+
+	-- try upvalues on get/subscribe to replace internal u1 and fire changed
+	if debug and debug.getupvalue then
+		for i = 1, 12 do
+			local name, val = debug.getupvalue(api.get, i)
+			if type(val) == "table" and val.equipped then
+				val.equipped[weaponId] = skinId
+				val.loaded = true
+				pcall(debug.setupvalue, api.get, i, val)
+			end
+		end
+		if api.changed and api.changed.Fire then
+			pcall(function()
+				api.changed:Fire(api.get())
+			end)
+		end
+		-- also poke subscribe upvalues for the Signal
+		for i = 1, 12 do
+			local name, val = debug.getupvalue(api.subscribe, i)
+			if type(val) == "table" and val.Fire then
+				pcall(function()
+					val:Fire(api.get())
+				end)
+			end
+		end
+	end
+	return true
+end
+
+local function refreshSlots()
+	local eq = getRemote("EquipSlot")
+	if not eq then return end
+	for _, slot in ipairs({ 1, 2, 1 }) do
+		pcall(function()
+			eq:FireServer({ slot = slot })
+		end)
+		task.wait(0.06)
+	end
 end
 
 function SkinChanger.equip(weaponId, skinId)
 	if not weaponId or not skinId then return end
-	local remote = netEvent("SkinAction")
+	local remote = getRemote("SkinAction")
 	if not remote then
-		warn("[SkinChanger] SkinAction remote missing")
+		warn("[SkinChanger] SkinAction missing")
 		return
 	end
-	-- match SkinInventory: Equip if loaded else Retry
-	remote:FireServer("Equip", weaponId, skinId)
-	-- second attempt Retry for unloaded state
-	task.delay(0.15, function()
-		pcall(function()
-			remote:FireServer("Retry", weaponId, skinId)
-		end)
-	end)
-	-- refresh viewmodel: re-equip current slots 1 and 2 (primary/sidearm)
-	task.delay(0.35, function()
-		local eq = netEvent("EquipSlot")
-		if not eq then return end
-		-- re-fire whatever slot is likely active; cycle 1 then restore
-		-- PRIMARY=1 SIDEARM=2 — fire both lightly so presentation rebuilds
-		pcall(function()
-			eq:FireServer({ slot = 1 })
-		end)
-		task.wait(0.05)
-		pcall(function()
-			eq:FireServer({ slot = 2 })
-		end)
-		task.wait(0.05)
-		pcall(function()
-			eq:FireServer({ slot = 1 })
-		end)
+
+	-- same order as SkinInventory
+	pcall(function() remote:FireServer("Equip", weaponId, skinId) end)
+	task.wait(0.05)
+	pcall(function() remote:FireServer("Retry", weaponId, skinId) end)
+	task.wait(0.05)
+	pcall(function() remote:FireServer("Sync") end)
+
+	-- client-side force for immediate viewmodel
+	task.spawn(function()
+		task.wait(0.1)
+		tryForceLocalSkinState(weaponId, skinId)
+		task.wait(0.15)
+		refreshSlots()
+		task.wait(0.2)
+		tryForceLocalSkinState(weaponId, skinId)
 	end)
 end
 
