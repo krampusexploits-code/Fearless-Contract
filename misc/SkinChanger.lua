@@ -1,6 +1,6 @@
 -- misc/SkinChanger.lua
--- SkinAction Equip/Retry/Sync + force local SkinState snapshot when possible
--- so viewmodel refreshes without dying.
+-- Server Equip (if owned) + client SkinState.get hook so viewmodel
+-- always sees the chosen skin, then EquipSlot refresh.
 
 local Services = (_G.__kasbah_req("core/Services"))
 
@@ -8,7 +8,12 @@ local SkinChanger = {
 	Weapons = {},
 	SkinsByWeapon = {},
 	Loaded = false,
+	-- persistent client overrides: weaponId -> skinId
+	Overrides = {},
 }
+
+local _hookedGet = false
+local _skinStateApi = nil
 
 local function getRemote(name)
 	local remotes = Services.ReplicatedStorage:FindFirstChild("Remotes")
@@ -25,6 +30,134 @@ local function getRemote(name)
 		end
 	end
 	return nil
+end
+
+local function findSkinState()
+	if _skinStateApi then return _skinStateApi end
+	if type(getloadedmodules) ~= "function" then return nil end
+	for _, m in ipairs(getloadedmodules()) do
+		if m.Name == "SkinState" then
+			local ok, api = pcall(require, m)
+			if ok and type(api) == "table" and type(api.get) == "function" then
+				_skinStateApi = api
+				return api
+			end
+		end
+	end
+	return nil
+end
+
+local function applyOverridesToSnapshot(snap)
+	if type(snap) ~= "table" then
+		snap = { equipped = {}, chromas = {}, loaded = true, saving = false }
+	end
+	local out = {
+		equipped = type(snap.equipped) == "table" and table.clone(snap.equipped) or {},
+		chromas = type(snap.chromas) == "table" and table.clone(snap.chromas) or {},
+		loaded = true,
+		saving = false,
+		error = snap.error,
+	}
+	for weaponId, skinId in pairs(SkinChanger.Overrides) do
+		out.equipped[weaponId] = skinId
+	end
+	return out
+end
+
+local function hookSkinStateGet()
+	if _hookedGet then return true end
+	local api = findSkinState()
+	if not api then return false end
+
+	if type(hookfunction) == "function" then
+		local ok = pcall(function()
+			local old = api.get
+			hookfunction(old, function()
+				local snap = nil
+				pcall(function() snap = old() end)
+				return applyOverridesToSnapshot(snap)
+			end)
+		end)
+		if ok then
+			_hookedGet = true
+			return true
+		end
+	end
+
+	-- fallback: replace api.get if table not frozen
+	local ok2 = pcall(function()
+		local old = api.get
+		api.get = function()
+			local snap = nil
+			pcall(function() snap = old() end)
+			return applyOverridesToSnapshot(snap)
+		end
+	end)
+	if ok2 then
+		_hookedGet = true
+		return true
+	end
+	return false
+end
+
+local function patchInternalSnapshot(weaponId, skinId)
+	local api = findSkinState()
+	if not api or not debug or not debug.getupvalue then return end
+	for _, fn in ipairs({ api.get, api.start, api.subscribe }) do
+		if type(fn) ~= "function" then continue end
+		for i = 1, 16 do
+			local ok, name, val = pcall(debug.getupvalue, fn, i)
+			if not ok then break end
+			if type(val) == "table" and type(val.equipped) == "table" then
+				val.equipped[weaponId] = skinId
+				val.loaded = true
+				pcall(debug.setupvalue, fn, i, val)
+			end
+			-- Signal object with Fire
+			if type(val) == "table" and type(val.Fire) == "function" and type(val.Connect) == "function" then
+				pcall(function()
+					val:Fire(applyOverridesToSnapshot(api.get and api.get() or { equipped = {} }))
+				end)
+			end
+		end
+	end
+	if api.changed and type(api.changed.Fire) == "function" then
+		pcall(function()
+			api.changed:Fire(applyOverridesToSnapshot(api.get and api.get() or { equipped = {} }))
+		end)
+	end
+end
+
+local function scanGcForEquipped(weaponId, skinId)
+	if type(getgc) ~= "function" then return end
+	pcall(function()
+		for _, o in ipairs(getgc(true)) do
+			if type(o) == "table" and type(o.equipped) == "table" and o.loaded ~= nil then
+				pcall(function()
+					o.equipped[weaponId] = skinId
+					o.loaded = true
+				end)
+			end
+			-- ClientWeaponState slot tables
+			if type(o) == "table" and type(o.id) == "string" and o.id == weaponId and o.magazine ~= nil then
+				pcall(function()
+					o.skinId = skinId
+				end)
+			end
+		end
+	end)
+end
+
+local function refreshSlots()
+	local eq = getRemote("EquipSlot")
+	if not eq then return end
+	-- cycle current gun slots so Weapon.refreshViewmodel runs
+	for _, slot in ipairs({ 1, 2, 1 }) do
+		pcall(function()
+			eq:FireServer({ slot = slot })
+		end)
+		task.wait(0.08)
+	end
 end
 
 local function loadCatalog()
@@ -91,92 +224,47 @@ function SkinChanger.skinNames(weaponId)
 	return names, list
 end
 
-local function tryForceLocalSkinState(weaponId, skinId)
-	-- SkinState.changed:Connect(refreshViewmodel) — if we can write the
-	-- internal snapshot and fire changed, the gun updates client-side.
-	local shared = Services.ReplicatedStorage:FindFirstChild("Shared")
-	-- SkinState lives under client Controllers, not Shared — find via getloadedmodules
-	local skinStateMod
-	for _, m in ipairs(getloadedmodules and getloadedmodules() or {}) do
-		if m.Name == "SkinState" then
-			skinStateMod = m
-			break
-		end
-	end
-	if not skinStateMod then return false end
-	local ok, api = pcall(require, skinStateMod)
-	if not ok or type(api) ~= "table" or not api.get then return false end
-
-	local snap = api.get()
-	if type(snap) ~= "table" then
-		snap = { equipped = {}, chromas = {}, loaded = true, saving = false }
-	end
-	snap.equipped = type(snap.equipped) == "table" and snap.equipped or {}
-	snap.equipped[weaponId] = skinId
-	snap.loaded = true
-
-	-- try upvalues on get/subscribe to replace internal u1 and fire changed
-	if debug and debug.getupvalue then
-		for i = 1, 12 do
-			local name, val = debug.getupvalue(api.get, i)
-			if type(val) == "table" and val.equipped then
-				val.equipped[weaponId] = skinId
-				val.loaded = true
-				pcall(debug.setupvalue, api.get, i, val)
-			end
-		end
-		if api.changed and api.changed.Fire then
-			pcall(function()
-				api.changed:Fire(api.get())
-			end)
-		end
-		-- also poke subscribe upvalues for the Signal
-		for i = 1, 12 do
-			local name, val = debug.getupvalue(api.subscribe, i)
-			if type(val) == "table" and val.Fire then
-				pcall(function()
-					val:Fire(api.get())
-				end)
-			end
-		end
-	end
-	return true
-end
-
-local function refreshSlots()
-	local eq = getRemote("EquipSlot")
-	if not eq then return end
-	for _, slot in ipairs({ 1, 2, 1 }) do
-		pcall(function()
-			eq:FireServer({ slot = slot })
-		end)
-		task.wait(0.06)
-	end
-end
-
 function SkinChanger.equip(weaponId, skinId)
 	if not weaponId or not skinId then return end
+
+	SkinChanger.Overrides[weaponId] = skinId
+
+	-- 1) ask server (works for skins you own)
 	local remote = getRemote("SkinAction")
-	if not remote then
-		warn("[SkinChanger] SkinAction missing")
-		return
+	if remote then
+		pcall(function() remote:FireServer("Equip", weaponId, skinId) end)
+		task.wait(0.05)
+		pcall(function() remote:FireServer("Retry", weaponId, skinId) end)
+		task.wait(0.05)
+		pcall(function() remote:FireServer("Sync") end)
 	end
 
-	-- same order as SkinInventory
-	pcall(function() remote:FireServer("Equip", weaponId, skinId) end)
-	task.wait(0.05)
-	pcall(function() remote:FireServer("Retry", weaponId, skinId) end)
-	task.wait(0.05)
-	pcall(function() remote:FireServer("Sync") end)
+	-- 2) client override so viewmodel always reads our skin
+	hookSkinStateGet()
+	patchInternalSnapshot(weaponId, skinId)
+	scanGcForEquipped(weaponId, skinId)
 
-	-- client-side force for immediate viewmodel
+	-- 3) fire SkinState.changed if possible
+	local api = findSkinState()
+	if api and api.changed and api.changed.Fire then
+		pcall(function()
+			api.changed:Fire(applyOverridesToSnapshot(api.get and api.get() or { equipped = {} }))
+		end)
+	end
+
+	-- 4) re-equip slots → Weapon.refreshViewmodel
 	task.spawn(function()
 		task.wait(0.1)
-		tryForceLocalSkinState(weaponId, skinId)
-		task.wait(0.15)
 		refreshSlots()
 		task.wait(0.2)
-		tryForceLocalSkinState(weaponId, skinId)
+		patchInternalSnapshot(weaponId, skinId)
+		scanGcForEquipped(weaponId, skinId)
+		if api and api.changed and api.changed.Fire then
+			pcall(function()
+				api.changed:Fire(applyOverridesToSnapshot({ equipped = SkinChanger.Overrides }))
+			end)
+		end
+		refreshSlots()
 	end)
 end
 

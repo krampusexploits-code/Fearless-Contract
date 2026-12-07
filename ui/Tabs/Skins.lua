@@ -13,9 +13,9 @@ local function build(Window, deps)
 			Text = "Retry load catalog",
 			Func = function()
 				if SkinChanger.ensure() then
-					Library:Notify("Catalog loaded — re-open menu / re-execute", 4)
+					Library:Notify("Catalog loaded — re-execute script", 4)
 				else
-					Library:Notify("Still missing Shared.Config.SkinCatalog", 4)
+					Library:Notify("Missing Shared.Config skin data", 4)
 				end
 			end,
 		})
@@ -63,20 +63,20 @@ local function build(Window, deps)
 	box:AddButton({
 		Text = "Apply Skin",
 		Func = function()
-			if not state.weapon or not state.skinName then
+			if not state.weapon or not state.skinName or state.skinName == "(none)" then
 				Library:Notify("Pick a weapon and skin", 3)
 				return
 			end
 			local ok = SkinChanger.equipByName(state.weapon, state.skinName)
 			if ok then
-				Library:Notify("Equipped " .. state.skinName .. " — refreshing viewmodel", 3)
+				Library:Notify("Applied " .. state.skinName .. " — switch gun if needed", 4)
 			else
-				Library:Notify("Skin id not found", 3)
+				Library:Notify("Skin id not found in catalog", 3)
 			end
 		end,
 	})
-	box:AddLabel("Applies via SkinAction + re-equips slots")
-	box:AddLabel("so the gun updates without dying.")
+	box:AddLabel("Client override + server Equip.")
+	box:AddLabel("Unequip/reequip gun if model stuck.")
 end
 
 return { build = build }
